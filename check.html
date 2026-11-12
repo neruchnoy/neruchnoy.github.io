@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex" />
+  <title>Проверка связи</title>
+  <style>
+    :root { --bg:#f3f4f9; --card:#fff; --text:#111827; --muted:#6b7280; --ok:#15803d; --bad:#b91c1c; --line:#e5e7eb; }
+    @media (prefers-color-scheme: dark) { :root { --bg:#111317; --card:#1b1e24; --text:#f3f4f6; --muted:#9ca3af; --ok:#4ade80; --bad:#f87171; --line:#2b2f37; } }
+    body { margin:0; padding:16px; background:var(--bg); color:var(--text); font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+    main { max-width:520px; margin:0 auto; }
+    h1 { font-size:20px; margin:4px 0 6px; }
+    p { margin:6px 0; color:var(--muted); }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; margin-top:12px; }
+    table { width:100%; border-collapse:collapse; font-size:14px; }
+    td { padding:6px 4px; border-top:1px solid var(--line); vertical-align:top; }
+    tr:first-child td { border-top:0; }
+    td.r { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+    .ok { color:var(--ok); } .bad { color:var(--bad); }
+    #code { font:600 22px/1.2 ui-monospace,Menlo,monospace; letter-spacing:1px; }
+    button { margin-top:10px; padding:10px 14px; border:0; border-radius:10px; background:#4f46e5; color:#fff; font-size:15px; }
+    #raw { width:100%; box-sizing:border-box; margin-top:8px; font:12px ui-monospace,Menlo,monospace; height:70px; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:8px; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Проверка связи с «Кнопкой»</h1>
+  <p>Проверка идёт сама, около минуты. Не закрывайте страницу. В конце сделайте скриншот.</p>
+  <div class="card">
+    <div>Код проверки: <span id="code">…</span></div>
+    <p id="meta"></p>
+    <p id="status">Проверяю…</p>
+  </div>
+  <div class="card"><table id="tbl"></table></div>
+  <div class="card">
+    <button id="again" type="button">Проверить ещё раз</button>
+    <textarea id="raw" readonly></textarea>
+  </div>
+</main>
+<script>
+(function () {
+  'use strict';
+  var ROUNDS = 3, TIMEOUT = 12000;
+  var code = Math.random().toString(36).slice(2, 7).toUpperCase();
+  var t = function () { return Date.now() + '' + Math.random().toString(36).slice(2, 6); };
+
+  // k — короткая буква для отчёта в логах сервера
+  var PROBES = [
+    { k: 'a', name: 'Приложение, маленький файл', kind: 'fetch', url: 'https://app.dreamdool.ru/robots.txt' },
+    { k: 'b', name: 'Приложение, большой файл (100 КБ)', kind: 'script', url: 'https://app.dreamdool.ru/vendor/lucide-1.48.0.min.js' },
+    { k: 'c', name: 'Сервер приложения (API)', kind: 'cors', url: 'https://api.dreamdool.ru/health' },
+    { k: 'd', name: 'neruchnoy.ru, маленький файл', kind: 'img', url: 'https://neruchnoy.ru/favicon.svg' },
+    { k: 'e', name: 'neruchnoy.ru, картинка 75 КБ', kind: 'img', url: 'https://neruchnoy.ru/img/bron.png' },
+    { k: 'f', name: 'Яндекс (для сравнения)', kind: 'img', url: 'https://ya.ru/favicon.ico' },
+    { k: 'g', name: 'Сайт в Германии (для сравнения)', kind: 'fetch', url: 'https://monkey.tuwkan4ik.com/' }
+  ];
+
+  function withTimeout(promise) {
+    return Promise.race([promise, new Promise(function (_, rej) { setTimeout(function () { rej(new Error('timeout')); }, TIMEOUT); })]);
+  }
+  function bust(url) { return url + (url.indexOf('?') < 0 ? '?' : '&') + 'chk=' + t(); }
+
+  function run(p) {
+    var url = bust(p.url);
+    var start = performance.now();
+    var job;
+    if (p.kind === 'img') {
+      job = new Promise(function (res, rej) { var i = new Image(); i.onload = res; i.onerror = function () { rej(new Error('error')); }; i.src = url; });
+    } else if (p.kind === 'script') {
+      job = new Promise(function (res, rej) { var s = document.createElement('script'); s.onload = res; s.onerror = function () { rej(new Error('error')); }; s.src = url; document.head.appendChild(s); });
+    } else if (p.kind === 'cors') {
+      job = fetch(url, { cache: 'no-store' }).then(function (r) { return r.text(); });
+    } else {
+      job = fetch(url, { mode: 'no-cors', cache: 'no-store' });
+    }
+    return withTimeout(job).then(
+      function () { return { ok: true, ms: Math.round(performance.now() - start) }; },
+      function (e) { return { ok: false, ms: Math.round(performance.now() - start), err: e && e.message === 'timeout' ? 'T' : 'E' }; }
+    );
+  }
+
+  function render(results, done) {
+    var rows = PROBES.map(function (p) {
+      var cells = (results[p.k] || []).map(function (r) {
+        return r.ok ? '<span class="ok">✓ ' + r.ms + '</span>' : '<span class="bad">✗ ' + (r.err === 'T' ? 'нет ответа' : 'ошибка') + '</span>';
+      }).join('<br>');
+      return '<tr><td>' + p.name + '</td><td class="r">' + (cells || '…') + '</td></tr>';
+    });
+    document.getElementById('tbl').innerHTML = rows.join('');
+    var compact = PROBES.map(function (p) {
+      return p.k + (results[p.k] || []).map(function (r) { return r.ok ? Math.min(r.ms, 99999) : r.err; }).join('-');
+    }).join('.');
+    document.getElementById('raw').value = code + ' ' + new Date().toISOString() + ' ' + compact + ' | ' + navigator.userAgent;
+    if (done) {
+      var appOk = (results.a || []).some(function (r) { return r.ok; });
+      var nerOk = (results.d || []).some(function (r) { return r.ok; });
+      document.getElementById('status').textContent = 'Готово. Сделайте скриншот этой страницы и пришлите его.' +
+        (appOk ? '' : ' Приложение не ответило.') + (nerOk ? '' : ' neruchnoy.ru не ответил.');
+    }
+    return compact;
+  }
+
+  // Отчёт: строка запроса попадает в журнал сервера. Шлём на все три адреса — дойдёт хоть один.
+  function report(compact, stage) {
+    var q = 'diag=' + encodeURIComponent(code + '.' + stage + '.' + compact) + '&chk=' + t();
+    try { fetch('https://app.dreamdool.ru/robots.txt?' + q, { mode: 'no-cors', cache: 'no-store' }).catch(function () {}); } catch (e) {}
+    try { fetch('https://api.dreamdool.ru/health?' + q, { mode: 'no-cors', cache: 'no-store' }).catch(function () {}); } catch (e) {}
+    try { new Image().src = 'https://neruchnoy.ru/favicon.svg?' + q; } catch (e) {}
+  }
+
+  async function start() {
+    document.getElementById('code').textContent = code;
+    document.getElementById('meta').textContent = 'Страница открыта с ' + location.host + ', ' +
+      new Date().toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' }) + ' МСК';
+    document.getElementById('status').textContent = 'Проверяю…';
+    var results = {};
+    report('start-' + location.host, 's');
+    for (var round = 0; round < ROUNDS; round++) {
+      var outs = await Promise.all(PROBES.map(run));
+      PROBES.forEach(function (p, i) { (results[p.k] = results[p.k] || []).push(outs[i]); });
+      render(results, false);
+      if (round < ROUNDS - 1) await new Promise(function (r) { setTimeout(r, 3000); });
+    }
+    report(render(results, true), 'f');
+  }
+
+  document.getElementById('again').onclick = function () { code = Math.random().toString(36).slice(2, 7).toUpperCase(); start(); };
+  start();
+})();
+</script>
+</body>
+</html>
